@@ -38,7 +38,7 @@ yarn add @cantoo/cantoo-web
 
 ### Utilisation de la fonction `loadCantoo`
 
-La bibliothèque npm expose une fonction `loadCantoo` qui charge dynamiquement le script Cantoo Web et retourne une promesse avec l'objet global `Cantoo` :
+La bibliothèque npm expose une fonction `loadCantoo` qui charge dynamiquement le script Cantoo Web et retourne une promesse avec l'objet global `Cantoo`. La promesse se résout quand `Cantoo.ready()` se résout : le script accepte alors `load()` et `setConfig()`, et un appel fait à partir de là est appliqué tout de suite. Un script ancien, sans `ready`, se résout dès que `window.Cantoo` existe :
 
 ```typescript
 import { loadCantoo } from "@cantoo/cantoo-web";
@@ -124,16 +124,18 @@ Une fois intégré, vous bénéficiez déjà de l'adaptation offerte par Cantoo 
  * Objet global Cantoo exposé par le script Cantoo Web.
  */
 declare const Cantoo: {
+  html2canvas: (element: HTMLElement, options?: object) => Promise<HTMLCanvasElement>;
   speech2text: Speech2Text;
   text2speech: Text2Speech;
   writeTextOnInput: (spokenText: string, inputTarget?: HTMLElement) => void;
   openCantooWebConfig: () => void;
   formatText: (html: string) => string;
-  login: (login: string, password: string) => Promise<void>;
+  login: (credentials: { login: string; password: string }) => Promise<void>;
   logout: () => void;
   activate: () => void;
   deactivate: () => void;
   load: (params: CantooWebData) => void;
+  ready: () => Promise<void>;
   setConfig: (params: SetConfigParams) => void;
   addParameterChangeListener: (listener: (params: CantooWebData) => void) => void;
   removeParameterChangeListener: (listener: (params: CantooWebData) => void) => void;
@@ -163,8 +165,8 @@ type VocalReadingData = {
  */
 type PluginOptionsData = {
   textExtractionOnModal?: boolean;
-  activeOptions?: Array<'vocalRecognition' | 'vocalSynthesis' | 'textCustomization' | 'translator' | 'dictionary' | 'visualAssistance' | 'floatingBar' | 'readMode'>;
-  language?: string;
+  activeOptions?: Array<'vocalRecognition' | 'vocalSynthesis' | 'textCustomization' | 'translator' | 'dictionary' | 'visualAssistance' | 'floatingBar' | 'readMode' | 'imageDescription' | 'imageOcr'>;
+  language?: 'en' | 'en-EN' | 'en-US' | 'en-CA' | 'en-GB' | 'fr' | 'fr-FR' | 'fr-BE' | 'fr-CA' | 'fr-CH' | 'fr-LU' | 'pt' | 'pt-PT' | 'pt-BR';
 };
 
 /**
@@ -195,18 +197,22 @@ interface AccessibilityOptions {
   fontFamily?: string;
 
   syllableSeparator?: '|' | '-' | '/' | '+' | '·';
-  colorByMode?: 'word' | 'syllable' | 'sound';
+  colorByMode?: 'sentence' | 'word' | 'syllable' | 'sound';
   colorSet?: string[];
   soundsColors?: { [sound: string]: string };
   soundsBackgroundColors?: Record<string, string>;
+  useBackground?: boolean;
   specialStrategy?: {
     type?: 'bionic' | 'bounds' | 'sounds' | 'silent';
     bold?: boolean;
     color?: string;
   };
+  readLineHelp?: boolean;
+  readLineColor?: string;
+  reduceMotion?: boolean;
+  interfaceSize?: number;
 
   vocalSynthesis?: boolean;
-  vocalSynthesisSpeed?: number;
   vocalSynthesisFeedbackDelay?: number;
   vocalSynthesisKeyboardFeedback?: boolean;
   vocalSynthesisButtonFeedback?: boolean;
@@ -216,7 +222,10 @@ interface AccessibilityOptions {
   magnifier?: boolean;
   magnifierZoom?: number;
   dictionary?: boolean;
+  dictionaryLang?: string;
   translator?: boolean;
+  sourceTranslatorLang?: string;
+  targetTranslatorLang?: string;
   contrastMode?: 'highContrast' | 'darkMode';
   invertImages?: boolean;
   readBand?: boolean;
@@ -259,6 +268,15 @@ interface Speech2Text {
    * @returns Une promesse qui se résout lorsque la dictée est arrêtée.
    */
   stop: () => Promise<void>;
+
+  /** Indique si la reconnaissance est disponible pour cette langue. */
+  isAvailableOnDevice: (locale: string) => Promise<boolean>;
+
+  /** Indique si l'autorisation micro est déjà accordée. */
+  hasPermission: () => Promise<boolean>;
+
+  /** Demande l'autorisation micro. */
+  requestPermission: () => Promise<boolean>;
 }
 ```
 
@@ -278,9 +296,9 @@ interface Text2Speech {
   /**
    * Retourne une voix à partir de son identifiant.
    * @param voiceId - Identifiant de la voix.
-   * @returns L’objet SpeechSynthesisVoice correspondant.
+   * @returns Une voix Voxygen (`Voice`) ou une voix du navigateur (`SpeechSynthesisVoice`), ou `undefined`.
    */
-  getVoice: (voiceId: string) => SpeechSynthesisVoice;
+  getVoice: (voiceId: string) => Voice | SpeechSynthesisVoice | undefined;
 
   /**
    * Utterance en cours, si applicable.
@@ -357,6 +375,18 @@ declare function openCantooWebConfig(): void;
 declare function formatText(html: string): string;
 ```
 
+### 🖼️ html2canvas — Capture d'un élément
+
+```js
+/**
+ * Dessine un élément HTML dans un canvas.
+ *
+ * @param element - Élément à capturer.
+ * @param options - Options passées à html2canvas.
+ */
+declare function html2canvas(element: HTMLElement, options?: object): Promise<HTMLCanvasElement>;
+```
+
 ### 🔐 login — Connexion utilisateur
 
 ```js
@@ -365,11 +395,10 @@ declare function formatText(html: string): string;
  *
  * ⚠️ Un protocole doit être mis en place avec l’équipe Cantoo pour permettre l’enregistrement.
  *
- * @param login - Identifiant de l'utilisateur.
- * @param password - Mot de passe de l'utilisateur.
- * @returns Une promesse résolue à la fin de la connexion.
+ * @param credentials - Identifiant et mot de passe, `{ login, password }`.
+ * @returns Une promesse résolue à la fin de la connexion. Ne renvoie pas l'utilisateur.
  */
-declare function login(login: string, password: string): Promise<void>;
+declare function login(credentials: { login: string; password: string }): Promise<void>;
 
 /**
  * Déconnecte l’utilisateur actuellement connecté.
@@ -405,6 +434,19 @@ declare function deactivate(): void;
  */
 declare function load(params: CantooWebData): void;
 ```
+
+### ✅ ready — Savoir quand le script accepte la configuration
+
+```js
+/**
+ * Se résout quand le script accepte `load` et `setConfig`.
+ * Un appel fait après ce moment est appliqué tout de suite.
+ * Au même moment, le script émet `cantooReady` sur `document`.
+ */
+declare function ready(): Promise<void>;
+```
+
+`loadCantoo()` attend cette promesse. On peut aussi l'attendre soi-même, ou écouter l'événement `cantooReady`. S'il a déjà été émis, `ready()` se résout immédiatement.
 
 ### 🔧 setConfig — Mettre à jour partiellement la configuration
 
@@ -527,10 +569,26 @@ declare function removeParameterChangeListener(
  */
 type UsageEvent =
   | "CANTOO_READ_TEXT"
+  | "CANTOO_READ_WHILE_TYPING"
+  | "CANTOO_READ_ON_HOVER"
   | "CANTOO_ADAPT_TEXT"
   | "CANTOO_DICTATE_TEXT"
   | "CANTOO_TRANSLATED_TEXT"
-  | "CANTOO_DEFINED_TEXT";
+  | "CANTOO_DEFINED_TEXT"
+  | "CANTOO_READ_MODE"
+  | "CANTOO_MAGNIFIER"
+  | "CANTOO_READ_BAND"
+  | "CANTOO_DARK_MODE"
+  | "CANTOO_HIGH_CONTRAST"
+  | "CANTOO_READ_LINE_HELP"
+  | "CANTOO_ACCESSIBILITY_PROFILE_VISIONHELP"
+  | "CANTOO_ACCESSIBILITY_PROFILE_READINGHELP"
+  | "CANTOO_ACCESSIBILITY_PROFILE_LINGUISTICHELP"
+  | "CANTOO_ACCESSIBILITY_PROFILE_WRITINGHELP"
+  | "CANTOO_IMAGE_DESCRIPTION"
+  | "CANTOO_VIDEO_SUBTITLES"
+  | "CANTOO_ACTIVATED"
+  | "CANTOO_ENABLED";
 
 /**
  * Ajoute un écouteur pour les événements d'utilisation de Cantoo Web.
